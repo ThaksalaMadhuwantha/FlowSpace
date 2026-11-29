@@ -1,14 +1,28 @@
 import { supabase } from '../supabaseClient'; // Verify your supabase client path
 
-// Convert Base64 VAPID Public Key to Uint8Array
+// Convert Base64URL VAPID Public Key to a validated 65-byte uncompressed P-256 Uint8Array
 function urlBase64ToUint8Array(base64String) {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const cleaned = String(base64String || '')
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .replace(/\s+/g, '');
+
+  const padding = '='.repeat((4 - (cleaned.length % 4)) % 4);
+  const base64 = (cleaned + padding).replace(/-/g, '+').replace(/_/g, '/');
   const rawData = window.atob(base64);
   const outputArray = new Uint8Array(rawData.length);
+
   for (let i = 0; i < rawData.length; ++i) {
     outputArray[i] = rawData.charCodeAt(i);
   }
+
+  // Uncompressed P-256 public keys are always 65 bytes starting with 0x04 (87 Base64URL chars)
+  if (outputArray.length !== 65 || outputArray[0] !== 0x04) {
+    throw new Error(
+      `Invalid VAPID public key (${cleaned.length} chars -> ${outputArray.length} bytes). Generate a fresh 87-char key with: npx web-push generate-vapid-keys`
+    );
+  }
+
   return outputArray;
 }
 
@@ -41,13 +55,15 @@ export async function subscribeUserToPush(user) {
   const registration = await navigator.serviceWorker.ready;
   const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY;
 
-  if (!vapidPublicKey) {
+  if (!vapidPublicKey || !vapidPublicKey.trim()) {
     throw new Error('Missing VITE_VAPID_PUBLIC_KEY in environment variables.');
   }
 
+  const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
+
   const subscription = await registration.pushManager.subscribe({
     userVisibleOnly: true,
-    applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+    applicationServerKey,
   });
 
   const subJSON = subscription.toJSON();
