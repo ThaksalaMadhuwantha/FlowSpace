@@ -3,7 +3,11 @@
   "name": "FlowSpace — Quick Order & Task Side Panel",
   "version": "1.0.0",
   "description": "Manage design orders, balance employee workload, and track tasks right from your Chrome Side Panel.",
-  "permissions": ["sidePanel", "identity", "storage"],
+  "permissions": ["sidePanel", "identity", "storage", "contextMenus"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
   "side_panel": {
     "default_path": "index.html"
   },
