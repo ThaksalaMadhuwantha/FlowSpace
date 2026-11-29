@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { supabase } from './supabaseClient'
+import PushAlertBanner from './components/PushAlertBanner'
 import {
   Plus, Users, Tag, LogOut, Trash2, LayoutGrid, Search, Building2,
   Bell, CheckCircle2, AlertTriangle, DollarSign, Briefcase, Edit3, Check,
@@ -1494,6 +1495,8 @@ export default function App() {
       {/* SECTION 2: SHARED ORDERS (EMPLOYEE WORKSPACE) */}
       {workspaceMode === 'shared_orders' && (
         <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-7 space-y-6 animate-ios-spring">
+          <PushAlertBanner user={session.user} />
+
           <div className="bg-[#1C1C1E] border border-white/[0.08] rounded-[24px] p-5 space-y-3">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-[#30D158]">
               Employer Companies
