@@ -395,7 +395,16 @@ export default function App() {
     if (newStatus !== 'revision') {
       updates.revision_note = null
     }
-    await supabase.from('orders').update(updates).eq('id', order.id)
+
+    const { error } = await supabase.from('orders').update(updates).eq('id', order.id)
+    if (error) {
+      alert(`Status update failed: ${error.message}`)
+      return
+    }
+
+    setOrders(prev =>
+      prev.map(o => (o.id === order.id ? { ...o, ...updates } : o))
+    )
 
     if (newStatus === 'done' && order.user_id !== userId) {
       const ownerProf = allProfiles.find(p => p.id === order.user_id)
@@ -417,19 +426,37 @@ export default function App() {
     e.preventDefault()
     if (!revisionModalOrder) return
 
+    const targetOrder = revisionModalOrder
     const noteText = revisionNoteInput.trim() || 'Please check and update this order.'
-    await supabase.from('orders').update({
-      status: 'revision',
-      revision_note: noteText
-    }).eq('id', revisionModalOrder.id)
 
-    const emp = myTeamMembers.find(m => m.id === revisionModalOrder.assigned_to)
+    const { error } = await supabase
+      .from('orders')
+      .update({
+        status: 'revision',
+        revision_note: noteText,
+      })
+      .eq('id', targetOrder.id)
+
+    if (error) {
+      alert(`Update request failed: ${error.message}`)
+      return
+    }
+
+    setOrders(prev =>
+      prev.map(o =>
+        o.id === targetOrder.id
+          ? { ...o, status: 'revision', revision_note: noteText }
+          : o
+      )
+    )
+
+    const emp = myTeamMembers.find(m => m.id === targetOrder.assigned_to)
     if (emp?.email) {
       await sendNotification({
         recipientEmail: emp.email,
-        title: `Update Requested: ${revisionModalOrder.employee_order_code || revisionModalOrder.title}`,
+        title: `Update Requested: ${targetOrder.employee_order_code || targetOrder.title}`,
         message: noteText,
-        orderId: revisionModalOrder.id
+        orderId: targetOrder.id,
       })
     }
 
