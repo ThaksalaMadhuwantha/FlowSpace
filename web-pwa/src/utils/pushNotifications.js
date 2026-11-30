@@ -1,4 +1,4 @@
-import { supabase } from '../supabaseClient'; // Verify your supabase client path
+import { supabase } from '../supabaseClient';
 
 // Convert Base64URL VAPID Public Key to a validated 65-byte uncompressed P-256 Uint8Array
 function urlBase64ToUint8Array(base64String) {
@@ -37,6 +37,27 @@ export function isStandalonePWA() {
   );
 }
 
+async function getActiveServiceWorkerRegistration() {
+  const registration = await navigator.serviceWorker.ready;
+  await registration.update().catch(() => {});
+
+  if (registration.active && registration.active.state === 'activated') {
+    return registration;
+  }
+
+  const worker = registration.installing || registration.waiting || registration.active;
+  if (!worker) return registration;
+
+  await new Promise((resolve) => {
+    worker.addEventListener('statechange', () => {
+      if (worker.state === 'activated') resolve();
+    });
+    setTimeout(resolve, 3000);
+  });
+
+  return registration;
+}
+
 export async function subscribeUserToPush(user) {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
     throw new Error('Push notifications are not supported on this browser.');
@@ -52,7 +73,7 @@ export async function subscribeUserToPush(user) {
     throw new Error('Notification permission was denied.');
   }
 
-  const registration = await navigator.serviceWorker.ready;
+  const registration = await getActiveServiceWorkerRegistration();
   const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY;
 
   if (!vapidPublicKey || !vapidPublicKey.trim()) {
@@ -61,10 +82,34 @@ export async function subscribeUserToPush(user) {
 
   const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
 
-  const subscription = await registration.pushManager.subscribe({
-    userVisibleOnly: true,
-    applicationServerKey,
-  });
+  // Remove any stale subscription created with an older/invalid VAPID key
+  const existingSub = await registration.pushManager.getSubscription();
+  if (existingSub) {
+    await existingSub.unsubscribe().catch(() => {});
+  }
+
+  // Retry up to 3 times to handle transient mobile network drops
+  let subscription = null;
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey,
+      });
+      break;
+    } catch (err) {
+      lastError = err;
+      if (attempt < 3) {
+        await new Promise((resolve) => setTimeout(resolve, attempt * 1200));
+      }
+    }
+  }
+
+  if (!subscription) {
+    throw lastError || new Error('Failed to subscribe to push notifications.');
+  }
 
   const subJSON = subscription.toJSON();
 
