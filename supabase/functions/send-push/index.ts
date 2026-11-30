@@ -28,6 +28,7 @@ async function sendPushToEmail(
     .ilike('user_email', cleanEmail);
 
   if (error || !subscriptions?.length) {
+    console.log('No active push subscriptions for:', cleanEmail);
     return 0;
   }
 
@@ -72,6 +73,8 @@ serve(async (req) => {
     let title = '';
     let body = '';
     const orderLabel = record.employee_order_code || record.title || 'Order';
+    const newStatus = String(record.status || '').trim().toLowerCase();
+    const oldStatus = String(old_record?.status || '').trim().toLowerCase();
 
     const getEmployee = async (empId: string | null) => {
       if (!empId) return null;
@@ -110,8 +113,12 @@ serve(async (req) => {
     }
     // 2. EXISTING ORDER UPDATED
     else if (type === 'UPDATE') {
+      const assigneeChanged = old_record?.assigned_to !== record.assigned_to;
+      const paymentChanged = old_record?.payment_status !== record.payment_status;
+      const clientPayChanged = old_record?.client_payment_status !== record.client_payment_status;
+
       // Case A: Assigned or Re-assigned to an Employee (Company -> Employee)
-      if (record.assigned_to && old_record?.assigned_to !== record.assigned_to) {
+      if (record.assigned_to && assigneeChanged) {
         const employee = await getEmployee(record.assigned_to);
         if (employee?.email) {
           recipientEmail = employee.email;
@@ -119,24 +126,11 @@ serve(async (req) => {
           body = `${record.title || 'New task'}${record.client_name ? ` · Client: ${record.client_name}` : ''} · Fee: Rs. ${record.employee_fee || 0}`;
         }
       }
-      // Case B: Update / Revision Requested by Company (Company -> Employee)
+      // Case B: Staff Payout Marked as Paid (Company -> Employee)
       else if (
         record.assigned_to &&
-        ((record.status === 'revision' && old_record?.status !== 'revision') ||
-          (record.revision_note && old_record?.revision_note !== record.revision_note))
-      ) {
-        const employee = await getEmployee(record.assigned_to);
-        if (employee?.email) {
-          recipientEmail = employee.email;
-          title = `⚠️ Update Requested: ${orderLabel}`;
-          body = record.revision_note || 'Please check and update this order.';
-        }
-      }
-      // Case C: Staff Payout Marked as Paid (Company -> Employee)
-      else if (
-        record.assigned_to &&
-        old_record?.payment_status !== 'paid' &&
-        record.payment_status === 'paid'
+        paymentChanged &&
+        String(record.payment_status || '').toLowerCase() === 'paid'
       ) {
         const employee = await getEmployee(record.assigned_to);
         if (employee?.email) {
@@ -145,11 +139,27 @@ serve(async (req) => {
           body = `Rs. ${record.employee_fee || 0} has been marked as Paid!`;
         }
       }
+      // Case C: Update / Revision Requested by Company (Company -> Employee)
+      else if (
+        record.assigned_to &&
+        (newStatus === 'revision' ||
+          (record.revision_note && old_record?.revision_note !== record.revision_note)) &&
+        !assigneeChanged &&
+        !paymentChanged &&
+        !clientPayChanged
+      ) {
+        const employee = await getEmployee(record.assigned_to);
+        if (employee?.email) {
+          recipientEmail = employee.email;
+          title = `⚠️ Update Requested: ${orderLabel}`;
+          body = record.revision_note || 'Please check and update this order.';
+        }
+      }
       // Case D: Status Updated by Employee (Employee -> Company Owner)
       else if (
         record.assigned_to &&
-        old_record?.status !== record.status &&
-        ['in_progress', 'review', 'done'].includes(record.status)
+        oldStatus !== newStatus &&
+        ['in_progress', 'review', 'done'].includes(newStatus)
       ) {
         const [owner, employee] = await Promise.all([
           getOwner(record.user_id),
@@ -162,13 +172,14 @@ serve(async (req) => {
             done: 'Completed',
           };
           recipientEmail = owner.email;
-          title = `🔔 Order ${statusLabels[record.status] || record.status}: ${orderLabel}`;
-          body = `${employee?.name || 'Employee'} updated "${record.title}" to ${statusLabels[record.status] || record.status}.`;
+          title = `🔔 Order ${statusLabels[newStatus] || newStatus}: ${orderLabel}`;
+          body = `${employee?.name || 'Employee'} updated "${record.title}" to ${statusLabels[newStatus] || newStatus}.`;
         }
       }
     }
 
     if (!recipientEmail || !title) {
+      console.log('Skipped update:', { type, newStatus, oldStatus, revision_note: record.revision_note });
       return new Response(JSON.stringify({ message: 'No relevant notification trigger' }), {
         status: 200,
       });
@@ -181,10 +192,13 @@ serve(async (req) => {
       tag: `order-${record.id}-${Date.now()}`,
     });
 
+    console.log('Push result:', { to: recipientEmail, title, sentCount });
+
     return new Response(JSON.stringify({ sent: sentCount, to: recipientEmail }), {
       status: 200,
     });
   } catch (err: any) {
+    console.error('send-push error:', err);
     return new Response(JSON.stringify({ error: err.message }), { status: 500 });
   }
 });
